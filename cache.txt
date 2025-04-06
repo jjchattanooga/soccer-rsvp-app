@@ -1,0 +1,86 @@
+1. In Your Sheets Module (sheets.py)
+Add Caching Functions:
+get_sheet_cached(sheet_name):
+Create an in‑memory cache (using a global dictionary) that stores the results of get_all_records() along with a timestamp. When a request for a sheet comes in, check if it was cached within the TTL (e.g., 60 seconds). If yes, return the cached data; if not, perform a live API call and cache the result.
+
+get_sheet_live(sheet_name):
+Create a function that bypasses the cache and always performs a fresh read from the API. This function will be used in critical write flows so that the immediate read reflects the latest state.
+
+clear_sheet_cache():
+A function to clear your in‑memory cache immediately. This can be called right after a write operation to force all subsequent page loads to use live data.
+
+Implications/Notes:
+
+If you implement caching with an in‑memory dictionary, be aware that this works per server instance. If you scale out to multiple servers, you might need a centralized cache (e.g., Redis).
+
+Make sure to handle any potential exceptions from the API gracefully so that your cache doesn’t store error responses.
+
+2. In Your Application Code (app.py)
+Updating Data Retrieval for Normal Page Loads:
+get_all_sheets() Function:
+Update this function to call your new get_sheet_cached() for each sheet. This means when a user loads their dashboard, you’re only making 4 API calls (or fewer if cached) regardless of how many times the page loads.
+
+Dashboard Route (/<phone>):
+When rendering the feed, call get_all_sheets() (which now uses caching). This ensures that under normal circumstances, users see the cached data (refreshed every 60 seconds), reducing API calls.
+
+Handling Writes (e.g., the /rsvp Route):
+Immediately After a Write:
+In your /rsvp route, when a user submits an RSVP:
+
+Use get_sheet_live() to read fresh data immediately (for that request).
+
+Then, after processing the write (RSVP update or append), call clear_sheet_cache() so that the next request gets a fresh cache.
+
+User Feedback:
+With this setup, the user who just clicked an RSVP will see a live update (immediate refresh), while subsequent page loads by others will come from cache for up to 60 seconds.
+
+Implications/Notes:
+
+Clearing the cache on every write guarantees that everyone gets an updated view right after a change, but if writes become very frequent, you may lose much of the caching benefit. However, in a typical sports RSVP app, writes (RSVP actions) are far less frequent than reads.
+
+Use timestamps on RSVP records to handle race conditions (i.e., if two users RSVP “In” at nearly the same time, the one with the earlier timestamp gets the spot, and the other goes to waitlist).
+
+3. Visual/UI Considerations
+Maintain All Prior Visual Tweaks:
+Since these caching changes are entirely in the backend logic (and how data is read from Sheets), your existing HTML, CSS, and UI for displaying the feed, overlays, buttons, icons, etc., remain unchanged.
+
+Instant Feedback:
+By using get_sheet_live() right after a write (and/or clearing the cache), you ensure that the button states (green for In, overlay for Waitlist, etc.) update immediately for the user who initiated the change.
+
+4. Overall Workflow Example
+User Loads the Dashboard:
+
+The dashboard calls get_all_sheets() which uses cached data.
+
+The user sees the current state of games and RSVP counts.
+
+User Clicks an RSVP Button:
+
+The /rsvp route is triggered.
+
+The app processes the write, using get_sheet_live() for the current update.
+
+Immediately after, clear_sheet_cache() is called so that subsequent page loads are fresh.
+
+The page then redirects back to /<phone> and the user sees their new status instantly.
+
+Other Users’ Pages:
+
+They continue to see the cached data until their next refresh (or until 60 seconds have passed), at which point they get the updated state.
+
+Conflict Resolution:
+
+If two users click “In” simultaneously when the game is full, your system (using timestamps) will determine who gets in and who is waitlisted. The live read after the write will reflect that decision.
+
+5. Final Considerations
+API Call Savings:
+If you normally have hundreds of reads per minute without caching, this system can reduce it by a factor of 10 or more, as each page load uses cached data for 60 seconds.
+
+Edge Cases:
+
+If a user never triggers a write, they might see data that’s up to 60 seconds old. In a sports app, this is typically acceptable.
+
+If many writes occur in rapid succession, the cache will be cleared frequently, and you may see more API calls. Monitor your API usage and adjust the TTL if necessary.
+
+Scalability:
+For 30 users, this approach should work very well. If your user base grows significantly, you might need to consider a dedicated database backend (like SQLite or a cloud solution) for even more real‑time performance and lower API costs.

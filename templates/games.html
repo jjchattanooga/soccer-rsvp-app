@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <meta charset="UTF-8"/>
+  <title>Soccer RSVP</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+  <h2 class="page-title">Upcoming Games for {{ name }}</h2>
+
+  {% for game in games %}
+  <div class="event-card">
+    <div class="event-date-box">
+      <div class="month-text">{{ game["MonthStr"] }}</div>
+      <div class="day-num">{{ game["DayNum"] }}</div>
+      <div class="event-location">{{ game["Where"] }}</div>
+      
+    </div>
+
+    <div class="event-details">
+      <div class="event-title">{{ game["Title"] }}</div>
+      <div class="event-subline">
+        {{ game["DayLabel"] }} {{ game["Start"] }} - {{ game["Finish"] }}
+      </div>
+
+      <div class="event-rsvp">
+        {% if "Waitlist" in game.UserStatus %}
+          <form method="POST" action="/rsvp">
+            <input type="hidden" name="phone" value="{{ phone }}">
+            <input type="hidden" name="game_id" value="{{ game['Game ID'] }}">
+      
+            <div class="standby-container">
+              <div class="rsvp-buttons">
+                <button name="rsvp" value="In"
+                  class="rsvp-btn {% if "Standby" in game.UserStatus or game.UserStatus == "In" %}rsvp-in-selected{% else %}rsvp-in{% endif %}">
+                  In
+                </button>
+                <button name="rsvp" value="Maybe"
+                  class="rsvp-btn {% if game.UserStatus == "Maybe" %}rsvp-maybe-selected{% else %}rsvp-maybe{% endif %}">
+                  Maybe
+                </button>
+              </div>
+              <div class="standby-overlay">
+                <span>{{ game.UserStatus }}</span>
+              </div>            
+            </div>
+      
+            <button name="rsvp" value="Out"
+              class="rsvp-btn {% if game.UserStatus == "Out" %}rsvp-out-selected{% else %}rsvp-out{% endif %}">
+              Out
+            </button>
+          </form>
+        {% else %}
+          <form method="POST" action="/rsvp">
+            <input type="hidden" name="phone" value="{{ phone }}">
+            <input type="hidden" name="game_id" value="{{ game['Game ID'] }}">
+            <div class="rsvp-buttons">
+              <button name="rsvp" value="In"
+                class="rsvp-btn {% if game.UserStatus == "In" %}rsvp-in-selected{% else %}rsvp-in{% endif %}">
+                In
+              </button>
+              <button name="rsvp" value="Maybe"
+                class="rsvp-btn {% if game.UserStatus == "Maybe" %}rsvp-maybe-selected{% else %}rsvp-maybe{% endif %}">
+                Maybe
+              </button>
+              <button name="rsvp" value="Out"
+                class="rsvp-btn {% if game.UserStatus == "Out" %}rsvp-out-selected{% else %}rsvp-out{% endif %}">
+                Out
+              </button>
+            </div>
+          </form>
+        {% endif %}
+      </div>
+     
+      <div class="event-meta">
+        <div class="rsvp-rollup">
+          <span>
+            <span class="icon-label icon-label-check">✓</span>{{ game["RSVPIn"] }}/{{ game["MaxSpace"] }}
+          </span>
+          <span>
+            <span class="icon-label icon-label-maybe">?</span>{{ game["RSVPMaybe"] }}
+          </span>
+          <span>
+            <i class="fa-solid fa-xmark icon-label icon-label-out"></i>{{ game["RSVPOut"] }}
+
+          </span>
+        </div>
+      </div>
+      
+      
+      
+      
+        
+
+     
+      </div>     
+    </div>
+  </div>
+  {% else %}
+    <p class="no-games">No upcoming games.</p>
+  {% endfor %}
+</body>
+</html>

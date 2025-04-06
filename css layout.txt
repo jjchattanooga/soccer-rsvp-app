@@ -1,0 +1,16 @@
+|------------------------------------------|
+| .event-date-box                          |
+|    ├─ .month-text ("APR")                |
+|    └─ .day-num ("03")                    |
+|------------------------------------------|-------------------------|
+| .event-details                                                     |
+|   ├─ .event-title ("Kelsey Thursday Pickup")                       |
+|   ├─ .event-subline ("This Thursday 4/3 at 7:00")                  |
+|   ├─ .event-rsvp                                                   |
+|   │    ├─ .rsvp-btn .rsvp-in ("In" button)                         |
+|   │    ├─ .rsvp-btn .rsvp-maybe-selected ("Maybe" selected button) |
+|   │    └─ .rsvp-btn .rsvp-out ("Out" button)                       |
+|   └─ .event-meta                                                   |
+|        ├─ .rsvp-count ("0/12 going")                               |
+|        └─ .user-status ("You are: Maybe")                          |
+|--------------------------------------------------------------------|
