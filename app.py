@@ -1,20 +1,39 @@
-from flask import Flask, render_template, request, redirect
-from sheets import shared_cache, get_all_sheets, get_worksheet, CACHE_TTL
-from datetime import datetime, timedelta
+from flask import Flask, request, redirect, render_template, url_for
+from collections import defaultdict
+import os
+import threading
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from random import randint
+
+from flask import Flask, request, redirect
+
+from sheets import (
+    shared_cache,
+    CACHE_TTL,
+    get_worksheet,
+    get_all_sheets_snapshot,
+    merge_pending_over_snapshot,
+    enqueue_rsvp,
+    flush_pending_rsvps,
+    per_game_lock,
+    VALID_STATUSES,
+)
+
+TZ = ZoneInfo("America/New_York")
 
 app = Flask(__name__)
 
-# Use the module-level shared_cache (global) instead of g.sheets_data
-def get_all_sheets(force_refresh=False):
+# ------------------------------------------------------------
+# Cache refresh (READS) — keep a warm snapshot and reuse it
+# ------------------------------------------------------------
+
+def refresh_snapshot(force: bool = False) -> dict:
     now = time.time()
-    # Check if our global cache is stale or missing
-    if force_refresh or ("last_refresh" not in shared_cache) or (now - shared_cache["last_refresh"] > CACHE_TTL):
-        time.sleep(1)  # optional: slow down if needed
-        shared_cache["users"] = get_worksheet("Users").get_all_records()
-        shared_cache["memberships"] = get_worksheet("Memberships").get_all_records()
-        shared_cache["games"] = get_worksheet("Games").get_all_records()
-        shared_cache["rsvps"] = get_worksheet("RSVP").get_all_records()
+    if force or ("last_refresh" not in shared_cache) or (now - shared_cache["last_refresh"] > CACHE_TTL):
+        print("🔄 Refreshing Sheets snapshot…")
+        shared_cache.update(get_all_sheets_snapshot())
         shared_cache["last_refresh"] = now
     return {
         "users": shared_cache["users"],
@@ -23,184 +42,221 @@ def get_all_sheets(force_refresh=False):
         "rsvps": shared_cache["rsvps"],
     }
 
-def get_name_for_phone(users, phone):
-    for user in users:
-        if str(user["Phone"]) == str(phone):
-            return user.get("Name", phone)
-    return phone
+# ------------------------------------------------------------
+# Helpers
+# ------------------------------------------------------------
 
-def get_leagues_for_phone(memberships, phone):
-    phone = str(phone)
-    return [
-        row["League ID"]
-        for row in memberships
-        if str(row["User Phone"]) == phone and str(row["Approved?"]).strip().lower() == "true"
-    ]
-
-def format_game_day_label(game_date):
-    today = datetime.today().date()
-    day_diff = (game_date.date() - today).days
-
-    if day_diff == 0:
+def format_game_day_label(mmddyyyy: str) -> str:
+    try:
+        m, d, y = map(int, mmddyyyy.split("/"))
+        game_date = datetime(y, m, d, tzinfo=TZ).date()
+    except Exception:
+        return mmddyyyy
+    today = datetime.now(TZ).date()
+    delta = (game_date - today).days
+    if delta == 0:
         return "Today"
-    elif day_diff == 1:
+    if delta == 1:
         return "Tomorrow"
-    elif 1 < day_diff < 7:
-        return f"This {game_date.strftime('%A')}"
-    elif 7 <= day_diff < 14:
-        return f"Next {game_date.strftime('%A')}"
-    else:
-        return game_date.strftime('%A')
+    return game_date.strftime("%A %b %-d") if hasattr(game_date, 'strftime') else game_date.strftime("%A %b %d")
 
-def get_games_for_leagues(games, rsvps, league_ids):
-    filtered_games = []
-    for g in games:
-        if not g.get("Date") or g["League ID"] not in league_ids:
-            continue
-        g["Where"] = g.get("Where", "")
-        status = g.get("Status", "").lower()
-        if status not in ["taking rsvp", "taking reserves"]:
-            continue
-        try:
-            game_date = datetime.strptime(g["Date"], "%m/%d/%Y")
-        except:
-            continue
-        g["ParsedDate"] = game_date  # for sorting
-        game_id = g["Game ID"]
-        game_rsvps = [r for r in rsvps if r["Game ID"] == game_id]
-        g["RSVPIn"] = sum(1 for r in game_rsvps if r["Status"] == "In")
-        g["RSVPMaybe"] = sum(1 for r in game_rsvps if r["Status"] == "Maybe")
-        g["RSVPOut"] = sum(1 for r in game_rsvps if r["Status"] == "Out")
-        g["MaxSpace"] = int(g.get("Space", 0))
-        g["DayLabel"] = format_game_day_label(game_date)
-        g["MonthStr"] = game_date.strftime("%b").upper()
-        g["DayNum"] = game_date.strftime("%d")
-        filtered_games.append(g)
-    filtered_games.sort(key=lambda g: g["ParsedDate"])
-    return filtered_games
+def _date_parts(mmddyyyy: str):
+    try:
+        m, d, y = map(int, mmddyyyy.split("/"))
+        dt = datetime(y, m, d, tzinfo=TZ)
+        month_str = dt.strftime("%b").upper()
+        day_num = dt.strftime("%d").lstrip("0")  # no leading zero
+        day_label = dt.strftime("%A")
+        return month_str, day_num, day_label
+    except Exception:
+        return "", "", ""
 
-def get_user_rsvps(rsvps, phone):
-    phone = str(phone)
+# ------------------------------------------------------------
+# Routes
+# ------------------------------------------------------------
+
+@app.get("/")
+def index():
+    snap = refresh_snapshot()
     return {
-        row["Game ID"]: row["Status"]
-        for row in rsvps
-        if str(row.get("Phone") or row.get("User Phone", "")) == phone
+        "users": len(snap["users"]),
+        "memberships": len(snap["memberships"]),
+        "games": len(snap["games"]),
+        "rsvps_snapshot": len(snap["rsvps"]),
+        "pending_rsvps": len(shared_cache.get("pending_rsvps", [])),
+        "last_refresh": shared_cache.get("last_refresh"),
     }
 
-@app.route("/<phone>")
-def dashboard(phone):
-    phone = str(phone)
-    sheets = get_all_sheets()
-    name = get_name_for_phone(sheets["users"], phone)
-    leagues = get_leagues_for_phone(sheets["memberships"], phone)
-    games = get_games_for_leagues(sheets["games"], sheets["rsvps"], leagues)
-    user_rsvps = get_user_rsvps(sheets["rsvps"], phone)
-    for g in games:
-        game_id = g["Game ID"]
-        current_in = [r for r in sheets["rsvps"] if r["Game ID"] == game_id and r["Status"] == "In"]
-        standby_players = [r for r in sheets["rsvps"] if r["Game ID"] == game_id and r["Status"] == "Standby"]
-        user_status = user_rsvps.get(game_id, "No Response")
-        if user_status == "Standby":
-            standby_order = [str(r["Phone"]) for r in standby_players]
-            standby_position = standby_order.index(str(phone)) + 1 if str(phone) in standby_order else "?"
-            g["UserStatus"] = f"Waitlist #{standby_position}"
-        else:
-            g["UserStatus"] = user_status
-        g["RSVPCount"] = len(current_in)
-    return render_template("games.html", games=games, phone=phone, name=name)
+@app.get("/dashboard/<phone>")
+def dashboard(phone: str):
+    snap = refresh_snapshot()
+    merged_rsvps = merge_pending_over_snapshot(snap["rsvps"], shared_cache.get("pending_rsvps", []))
+    my_rows = [r for r in merged_rsvps if str(r.get("User Phone")) == str(phone)]
+    games_by_id = {str(g.get("Game ID")): g for g in snap["games"]}
+    for r in my_rows:
+        gid = str(r.get("Game ID"))
+        game = games_by_id.get(gid, {})
+        r["Game Label"] = format_game_day_label(str(game.get("Date", "")))
+    return {"phone": phone, "rsvps": my_rows}
 
-@app.route("/rsvp", methods=["POST"])
+@app.post("/rsvp")
 def rsvp():
-    phone = request.form["phone"]
-    game_id = request.form["game_id"]
-    desired_status = request.form["rsvp"]
-    timestamp = time.time()
+    phone = str(request.form.get("phone", "")).strip()
+    game_id = str(request.form.get("game_id", "")).strip()
+    desired_status = (request.form.get("status") or request.form.get("rsvp") or "").strip().title()
 
-    # Log the action to the pending queue in the global cache
-    shared_cache.setdefault("pending_rsvps", []).append({
-        "phone": phone,
-        "game_id": game_id,
-        "status": desired_status,
-        "timestamp": timestamp,
-    })
+    if desired_status not in VALID_STATUSES:
+        return {"ok": False, "error": f"Invalid status. Allowed: {sorted(VALID_STATUSES)}"}, 400
+    if not phone or not game_id:
+        return {"ok": False, "error": "Missing phone or game_id"}, 400
 
-    # Ensure our cached rsvps and games are loaded; if not, force a refresh.
-    if shared_cache.get("rsvps") is None or shared_cache.get("games") is None:
-        sheets_data = get_all_sheets(force_refresh=True)
-        shared_cache["rsvps"] = sheets_data["rsvps"]
-        shared_cache["games"] = sheets_data["games"]
+    lock = per_game_lock(game_id)
+    with lock:
+        enqueue_rsvp(phone=phone, game_id=game_id, status=desired_status)
+    return redirect(url_for("games_page", phone=phone))
 
-    # *** NEW CODE: Resolve waitlist immediately ***
-    # If the desired status is "In", check if the game is already full in the cache.
-    if desired_status == "In":
-        game = next((g for g in shared_cache["games"] if g["Game ID"] == game_id), None)
-        max_space = int(game.get("Space", 0)) if game else 0
-        current_in = [r for r in shared_cache["rsvps"] if r["Game ID"] == game_id and r["Status"] == "In"]
-        if len(current_in) >= max_space:
-            # The game is full; mark as Standby immediately.
-            status = "Standby"
-        else:
-            status = "In"
-    else:
-        status = desired_status
+@app.post("/admin/flush")
+def admin_flush():
+    secret = request.headers.get("X-App-Secret")
+    if secret != os.environ.get("APP_SECRET"):
+        return {"ok": False, "error": "Unauthorized"}, 401
+    flushed = flush_pending_rsvps()
+    return {"ok": True, "flushed": flushed}
 
-    # Update the in-memory "rsvps" cache immediately for UI feedback.
-    existing = next((r for r in shared_cache["rsvps"] if r["Phone"] == phone and r["Game ID"] == game_id), None)
-    if existing:
-        existing["Status"] = status
-    else:
-        shared_cache["rsvps"].append({
-            "Phone": phone,
-            "Game ID": game_id,
-            "Status": status
+@app.get("/games")
+def games_page():
+    phone = (request.args.get("phone") or "").strip()
+    snap = refresh_snapshot()
+
+    # Merge pending so the page reflects instant changes
+    merged = merge_pending_over_snapshot(snap["rsvps"], shared_cache.get("pending_rsvps", []))
+
+    # Per-game RSVP counts
+    counts = defaultdict(lambda: {"In": 0, "Maybe": 0, "Out": 0, "Standby": 0})
+    for r in merged:
+        gid = str(r.get("Game ID", ""))
+        status = (r.get("Status") or "").title()
+        if status in counts[gid]:
+            counts[gid][status] += 1
+
+    # User status per game (if a phone is provided)
+    status_by_game = {}
+    if phone:
+        for r in merged:
+            if str(r.get("User Phone")) == phone:
+                status_by_game[str(r.get("Game ID"))] = (r.get("Status") or "").title()
+
+    # Build the games list with the exact keys your template expects
+    games = []
+    for g in snap["games"]:
+        gid = str(g.get("Game ID", ""))
+        date_str = str(g.get("Date", ""))
+        month_str, day_num, day_label = _date_parts(date_str)
+        where = g.get("Where") or g.get("Field") or ""
+        title = g.get("Title") or g.get("Game") or "Soccer"
+        start = g.get("Start") or g.get("Time") or ""
+        finish = g.get("Finish") or ""
+        max_space = g.get("MaxSpace") or g.get("Max") or g.get("Capacity") or ""
+
+        # UserStatus: show "Waitlist" wording if they're Standby; include position if we can infer it
+        user_status_raw = status_by_game.get(gid, "")
+        user_status = user_status_raw
+        if phone and user_status_raw == "Standby":
+            standby_list = [
+                str(r.get("User Phone"))
+                for r in merged
+                if str(r.get("Game ID")) == gid and (r.get("Status") or "").title() == "Standby"
+            ]
+            try:
+                pos = standby_list.index(phone) + 1 if phone in standby_list else None
+            except ValueError:
+                pos = None
+            user_status = f"Waitlist #{pos}" if pos else "Waitlist"
+
+        games.append({
+            "MonthStr": month_str,
+            "DayNum": day_num,
+            "Where": where,
+            "Title": title,
+            "DayLabel": day_label,
+            "Start": start,
+            "Finish": finish,
+            "Game ID": gid,
+            "RSVPIn": counts[gid]["In"],
+            "RSVPMaybe": counts[gid]["Maybe"],
+            "RSVPOut": counts[gid]["Out"],
+            "MaxSpace": max_space,
+            "UserStatus": user_status,
         })
 
-    return redirect(f"/{phone}")
+    # You use {{ name }} in the title; keep it if you supply a name elsewhere
+    return render_template(
+        "games.html",
+        games=games,
+        phone=phone,
+        name=request.args.get("name", ""),  # or derive from Users
+        pending=len(shared_cache.get("pending_rsvps", [])),
+    )
 
-@app.route("/sync")
-def flush_to_sheets():
-    rsvp_sheet = get_worksheet("RSVP")
-    # Ensure cache for rsvps and games is loaded
-    if shared_cache.get("rsvps") is None or shared_cache.get("games") is None:
-        sheets_data = get_all_sheets(force_refresh=True)
-        shared_cache["rsvps"] = sheets_data["rsvps"]
-        shared_cache["games"] = sheets_data["games"]
+# ------------------------------------------------------------
+# Adaptive Background flusher — single leader only
+# ------------------------------------------------------------
 
-    # Sort pending RSVPs by timestamp for fairness
-    pending = shared_cache.get("pending_rsvps", [])
-    pending.sort(key=lambda x: x["timestamp"])
+_scheduler_started = False
+_scheduler_lock = threading.Lock()
 
-    # Load current full RSVP list from cache
-    all_rsvps = shared_cache["rsvps"]
 
-    # Process each pending RSVP update
-    for update in pending:
-        phone = update["phone"]
-        game_id = update["game_id"]
-        new_status = update["status"]
+def _start_scheduler_once():
+    global _scheduler_started
+    with _scheduler_lock:
+        if _scheduler_started:
+            return
+        if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+            if os.environ.get("SCHEDULER_LEADER", "1") == "1":
+                try:
+                    from apscheduler.schedulers.background import BackgroundScheduler
+                    import atexit
 
-        # Check current 'In' count and available space for the game.
-        current_in = [r for r in all_rsvps if r["Game ID"] == game_id and r["Status"] == "In"]
-        game = next((g for g in shared_cache["games"] if g["Game ID"] == game_id), None)
-        max_space = int(game.get("Space", 0)) if game else 0
+                    sched = BackgroundScheduler()
 
-        # If trying to RSVP "In" and game is full, mark as "Standby"
-        if new_status == "In" and len(current_in) >= max_space:
-            new_status = "Standby"
+                    def flush_job():
+                        try:
+                            qlen = len(shared_cache.get("pending_rsvps", []))
+                            bs = 64 if qlen < 50 else 128 if qlen < 200 else 256
+                            n = flush_pending_rsvps(max_batch_size=bs)
+                            if n:
+                                print(f"✅ Flushed {n} pending RSVP(s), queue was {qlen}")
+                        except Exception as e:
+                            print("⚠️ Flush error:", e)
+                        finally:
+                            reschedule()
 
-        # Update Google Sheet: find the row for this phone and game.
-        existing_row = next((i for i, r in enumerate(all_rsvps)
-                             if r["Phone"] == phone and r["Game ID"] == game_id), None)
-        if existing_row is not None:
-            rsvp_sheet.update_cell(existing_row + 2, 3, new_status)
-        else:
-            rsvp_sheet.append_row([phone, game_id, new_status])
-    print(f"✅ Synced {len(pending)} RSVP updates to Google Sheets.")
+                    def refresh_job():
+                        try:
+                            refresh_snapshot(force=True)
+                        except Exception as e:
+                            print("⚠️ Snapshot refresh error:", e)
 
-    # Clear the pending queue and refresh the global cache
-    shared_cache["pending_rsvps"] = []
-    get_all_sheets(force_refresh=True)
-    return "Synced"
+                    def reschedule():
+                        qlen = len(shared_cache.get("pending_rsvps", []))
+                        if qlen > 200:
+                            delay = randint(3, 5)
+                        elif qlen > 0:
+                            delay = randint(8, 12)
+                        else:
+                            delay = randint(15, 25)
+                        run_at = datetime.now(TZ) + timedelta(seconds=delay)
+                        sched.add_job(flush_job, "date", run_date=run_at)
+
+                    # Kick off first run
+                    reschedule()
+                    sched.add_job(refresh_job, "interval", seconds=max(30, CACHE_TTL), jitter=5, max_instances=1)
+                    sched.start()
+                    atexit.register(lambda: sched.shutdown(wait=False))
+                    _scheduler_started = True
+                except Exception as e:
+                    print("⚠️ Scheduler not started:", e)
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    _start_scheduler_once()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=bool(os.environ.get("FLASK_DEBUG")))

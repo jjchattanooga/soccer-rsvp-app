@@ -1,0 +1,1 @@
+postgresql://soccer_db_t2pw_user:cMJ8kEhboFlP9BrwEAfxe74YXISzwJyZ@dpg-d0cehe15pdvs7386r71g-a.oregon-postgres.render.com/soccer_db_t2pw
