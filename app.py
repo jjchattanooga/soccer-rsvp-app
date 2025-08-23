@@ -204,7 +204,26 @@ def games_page():
 
 _scheduler_started = False
 _scheduler_lock = threading.Lock()
+###REMOVE
+@app.get("/__routes")
+def __routes():
+    return {"routes": [
+        {"rule": r.rule, "methods": sorted(m for m in r.methods if m not in {"HEAD","OPTIONS"})}
+        for r in app.url_map.iter_rules()
+    ]}
 
+@app.get("/__ls")
+def __ls():
+    import pathlib
+    tdir = pathlib.Path("templates")
+    sdir = pathlib.Path("static")
+    return {
+        "templates_dir_exists": tdir.exists(),
+        "templates": sorted([p.as_posix() for p in tdir.rglob("*")]) if tdir.exists() else [],
+        "static_dir_exists": sdir.exists(),
+        "static": sorted([p.as_posix() for p in sdir.rglob("*")]) if sdir.exists() else [],
+    }
+###REMOVE
 
 def _start_scheduler_once():
     global _scheduler_started
