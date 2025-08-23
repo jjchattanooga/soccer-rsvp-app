@@ -80,6 +80,31 @@ def _date_parts(mmddyyyy: str):
     except Exception:
         return "", "", ""
 
+def _digits(s) -> str:
+    return "".join(ch for ch in str(s) if ch.isdigit())
+
+def _name_from_users(phone: str, users: list[dict]) -> str:
+    """Find a display name in Users by matching phone (ignores punctuation)."""
+    want = _digits(phone)
+    for u in users:
+        uphone = _digits(u.get("User Phone") or u.get("Phone") or u.get("Phone Number") or "")
+        if uphone and uphone == want:
+            # Prefer a single Name field
+            name = (u.get("Name") or "").strip()
+            if name:
+                return name
+            # Or First/Last variants
+            first = (u.get("First") or u.get("First Name") or "").strip()
+            last  = (u.get("Last")  or u.get("Last Name")  or "").strip()
+            combo = f"{first} {last}".strip()
+            if combo:
+                return combo
+            # Or other common fields
+            name = (u.get("Nickname") or u.get("Display Name") or "").strip()
+            if name:
+                return name
+    return ""
+
 # ------------------------------------------------------------
 # Routes
 # ------------------------------------------------------------
@@ -199,13 +224,18 @@ def games_page():
         })
 
     # You use {{ name }} in the title; keep it if you supply a name elsewhere
+    disp_name = (request.args.get("name") or "").strip()
+    if not disp_name and phone:
+        disp_name = _name_from_users(phone, snap["users"]) or ""  # fallback to "" or phone
+
+   
     return render_template(
         "games.html",
         games=games,
         phone=phone,
-        name=request.args.get("name", ""),  # or derive from Users
+        name=disp_name,                      # <-- now filled from Users
         pending=len(shared_cache.get("pending_rsvps", [])),
-    )
+)
 # Accept /<phone> at the root (only phone-like strings), redirect to /games?phone=<phone>
 @app.get('/<re("[-+0-9()\\s]{3,20}"):phone>')
 def root_phone_redirect(phone: str):
