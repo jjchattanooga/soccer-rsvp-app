@@ -25,6 +25,15 @@ TZ = ZoneInfo("America/New_York")
 
 app = Flask(__name__)
 
+from werkzeug.routing import BaseConverter
+
+class RegexConverter(BaseConverter):
+    def __init__(self, map, *items):
+        super().__init__(map)
+        self.regex = items[0]
+
+app.url_map.converters['re'] = RegexConverter
+
 # ------------------------------------------------------------
 # Cache refresh (READS) — keep a warm snapshot and reuse it
 # ------------------------------------------------------------
@@ -197,6 +206,20 @@ def games_page():
         name=request.args.get("name", ""),  # or derive from Users
         pending=len(shared_cache.get("pending_rsvps", [])),
     )
+# Accept /<phone> at the root (only phone-like strings), redirect to /games?phone=<phone>
+@app.get('/<re("[-+0-9()\\s]{3,20}"):phone>')
+def root_phone_redirect(phone: str):
+    return redirect(url_for("games_page", phone=phone), code=302)
+
+# (Optional) keep supporting /games/<phone> but redirect to the same canonical form
+@app.get("/games/<phone>")
+def games_page_path(phone: str):
+    return redirect(url_for("games_page", phone=phone), code=302)
+
+# (Optional) handle a trailing slash on /games/
+@app.get("/games/")
+def games_page_trailing():
+    return redirect(url_for("games_page", **request.args), code=302)
 
 # ------------------------------------------------------------
 # Adaptive Background flusher — single leader only
