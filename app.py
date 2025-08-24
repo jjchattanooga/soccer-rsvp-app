@@ -144,10 +144,17 @@ def rsvp():
     if not phone or not game_id:
         return {"ok": False, "error": "Missing phone or game_id"}, 400
 
-    lock = per_game_lock(game_id)
-    with lock:
+    with per_game_lock(game_id):
         enqueue_rsvp(phone=phone, game_id=game_id, status=desired_status)
-    return redirect(url_for("games_page", phone=phone))
+
+    # NEW: honor 'next' anchor if provided (and keep it on-site)
+    next_url = request.form.get("next", "")
+    if next_url.startswith("/"):
+        return redirect(next_url)
+
+    # Fallback: default redirect, anchored to the same card
+    return redirect(url_for("games_page", phone=phone) + f"#game-{game_id}")
+
 
 @app.post("/admin/flush")
 def admin_flush():

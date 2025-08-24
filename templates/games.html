@@ -30,7 +30,8 @@
           <form method="POST" action="/rsvp">
             <input type="hidden" name="phone" value="{{ phone }}">
             <input type="hidden" name="game_id" value="{{ game['Game ID'] }}">
-      
+            <input type="hidden" name="next" value="{{ url_for('games_page', phone=phone) }}#game-{{ game['Game ID'] }}">
+            
             <div class="standby-container">
               <div class="rsvp-buttons">
                 <button name="rsvp" value="In"
@@ -56,6 +57,8 @@
           <form method="POST" action="/rsvp">
             <input type="hidden" name="phone" value="{{ phone }}">
             <input type="hidden" name="game_id" value="{{ game['Game ID'] }}">
+            <input type="hidden" name="next" value="{{ url_for('games_page', phone=phone) }}#game-{{ game['Game ID'] }}">
+        
             <div class="rsvp-buttons">
               <button name="rsvp" value="In"
                 class="rsvp-btn {% if game.UserStatus == "In" %}rsvp-in-selected{% else %}rsvp-in{% endif %}">
