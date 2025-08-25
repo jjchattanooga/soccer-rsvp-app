@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import time
 import threading
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Optional
 
 # External deps (already in your project)
 # pip install gspread oauth2client
@@ -202,7 +202,7 @@ def get_all_sheets_snapshot() -> Dict[str, List[Dict]]:
 # Pending queue + merging
 # ============================================================
 
-def enqueue_rsvp(phone: str, game_id: str, status: str, ts: float | None = None) -> None:
+def enqueue_rsvp(phone: str, game_id: str, status: str, ts: Optional[float] = None) -> None:
     """Add/override an RSVP in the in-memory queue (canonical keys)."""
     row = {
         USER_PHONE_H: str(phone),
