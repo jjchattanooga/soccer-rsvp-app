@@ -48,6 +48,94 @@ def refresh_snapshot(force: bool = False) -> dict:
         "games": shared_cache["games"],
         "rsvps": shared_cache["rsvps"],
     }
+#Google API connection tests
+
+@app.get("/__gs/info")
+def gs_info():
+    """Read-only health: shows service account email, sheet title, worksheet names, and a sample cell."""
+    try:
+        import json, gspread, os
+        from google.oauth2.service_account import Credentials
+
+        # Locate credentials
+        cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "credentials.json")
+        exists = os.path.exists(cred_path)
+
+        # Try to load client_email (without exposing private key)
+        client_email = None
+        if exists:
+            with open(cred_path, "r") as f:
+                data = json.load(f)
+                client_email = data.get("client_email")
+
+        # Build creds + client
+        scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+        creds = Credentials.from_service_account_file(cred_path, scopes=scopes)
+        gc = gspread.authorize(creds)
+
+        # Open sheet by key
+        key = os.environ.get("SPREADSHEET_KEY")
+        sh = gc.open_by_key(key)
+
+        # Gather info
+        wss = sh.worksheets()
+        ws_titles = [ws.title for ws in wss]
+
+        # Try to read a small thing (A1 from Users, Games, RSVP if present)
+        sample = {}
+        for name in ("Users", "Games", "RSVP"):
+            try:
+                ws = sh.worksheet(name)
+                sample[name] = ws.acell("A1").value
+            except Exception as e:
+                sample[name] = f"(no {name} or read failed: {e})"
+
+        return {
+            "cred_path": cred_path,
+            "cred_exists": exists,
+            "client_email": client_email,
+            "sheet_key": key,
+            "sheet_title": sh.title,
+            "worksheets": ws_titles,
+            "samples": sample,
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e)}, 500
+
+
+@app.post("/__gs/write_test")
+def gs_write_test():
+    """Write test (protected): appends a heartbeat row to RSVP. Requires X-App-Secret header."""
+    import os, time
+    secret = request.headers.get("X-App-Secret")
+    if secret != os.environ.get("APP_SECRET"):
+        return {"ok": False, "error": "Unauthorized"}, 401
+    try:
+        import gspread
+        from google.oauth2.service_account import Credentials
+
+        cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "credentials.json")
+        scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+        creds = Credentials.from_service_account_file(cred_path, scopes=scopes)
+        gc = gspread.authorize(creds)
+
+        key = os.environ.get("SPREADSHEET_KEY")
+        sh = gc.open_by_key(key)
+
+        try:
+            ws = sh.worksheet("RSVP")
+        except Exception:
+            # create a DebugRSVP sheet if RSVP doesn't exist
+            try:
+                ws = sh.add_worksheet(title="DebugRSVP", rows=200, cols=10)
+            except Exception:
+                ws = sh.worksheet("DebugRSVP")
+
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        ws.append_row(["HEALTH", "TEST", "OK", ts], value_input_option="RAW")
+        return {"ok": True, "wrote": ["HEALTH", "TEST", "OK", ts], "worksheet": ws.title}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}, 500
 
 
 # --------------------------------------------
