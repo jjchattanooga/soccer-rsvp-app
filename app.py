@@ -22,6 +22,7 @@ from sheets import (
 TZ = ZoneInfo("America/New_York")
 
 app = Flask(__name__)
+print("app.py loaded: build signature A1")
 
 # --------------------------------------------
 # Debug helpers (optional but handy)
@@ -332,10 +333,13 @@ def _start_scheduler_once():
 
 
 # IMPORTANT: kick the scheduler AFTER its function is defined (Flask 3.x & Gunicorn friendly)
+# IMPORTANT: kick the scheduler AFTER its function is defined (Flask 3.x & Gunicorn friendly)
 try:
     _start_scheduler_once()
+    print("🔔 scheduler tail-kick invoked")
 except Exception as e:
     print("⚠️ Scheduler init error:", e)
+
 
 
 if __name__ == "__main__":
