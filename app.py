@@ -91,7 +91,7 @@ def _name_from_users(phone: str, users: list[dict]) -> str:
     """
     want = _digits(phone)
     for u in users:
-        uphone = _digits(u.get("User Phone") or u.get("Phone") or u.get("Phone Number") or "")
+        uphone =  u.get("Phone") 
         if uphone and uphone == want:
             name = (u.get("Name") or "").strip()
             if name:
