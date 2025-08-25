@@ -25,17 +25,16 @@
    
    /* ===============================
       Card layout
-      - Center each card, cap width
       =============================== */
    .event-card {
      scroll-margin-top: var(--header-h);
      position: relative;
      display: flex;
+     margin: 0 auto 1rem;        /* center card */
+     max-width: 980px;           /* cap width */
      background-color: #262626;
      border-radius: 8px;
-     margin: 0 auto 1rem;      /* center the card */
-     max-width: 980px;         /* cap width */
-     overflow: hidden;         /* keep rounded corners clean */
+     overflow: hidden;
      box-shadow: 0 6px 18px rgba(0,0,0,.25);
    }
    
@@ -53,18 +52,23 @@
    .day-num    { font-size: 2rem; font-weight: 800; line-height: 1.1; margin: .25rem 0; }
    .event-location { color: #bbb; font-size: .85rem; }
    
-   /* Right content */
-   .event-details { flex: 1; padding: 1rem 1.25rem; }
-   .event-title   { font-size: 1.25rem; font-weight: 700; margin-bottom: .25rem; }
+   /* Right content, centered */
+   .event-details {
+     flex: 1;
+     padding: 1rem 1.25rem;
+     display: flex;
+     flex-direction: column;
+     align-items: center;
+     text-align: center;
+   }
+   .event-title   { font-size: 1.25rem; font-weight: 700; margin: .25rem 0; }
    .event-subline { color: #bbb; font-size: .95rem; margin-bottom: .75rem; }
    
    /* ===============================
       RSVP buttons
-      - Neutral by default (gray)
-      - Only *-selected are colored
       =============================== */
    .event-rsvp { margin-bottom: .75rem; }
-   .rsvp-buttons { display: inline-flex; gap: .5rem; align-items: center; }
+   .rsvp-buttons { display: inline-flex; gap: .5rem; align-items: center; justify-content: center; }
    
    .rsvp-btn {
      border: 0;
@@ -77,7 +81,7 @@
    }
    .rsvp-btn:hover { filter: brightness(1.08); }
    
-   /* Keep non-selected variants neutral (important to override past rules) */
+   /* Neutral non-selected */
    .rsvp-in,
    .rsvp-maybe,
    .rsvp-out { background: #444 !important; color: #eaeaea !important; }
@@ -125,6 +129,7 @@
      display: flex;
      gap: 1.25rem;
      align-items: center;
+     justify-content: center;
      font-size: .95rem;
    }
    .icon-label { margin-right: .35rem; }

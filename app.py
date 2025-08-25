@@ -1,18 +1,17 @@
-from flask import Flask, request, redirect, render_template, url_for
-from collections import defaultdict
 import os
 import threading
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from random import randint
+from collections import defaultdict
 
-from flask import Flask, request, redirect
+from flask import Flask, request, redirect, render_template, url_for
+from werkzeug.routing import BaseConverter
 
 from sheets import (
     shared_cache,
     CACHE_TTL,
-    get_worksheet,
     get_all_sheets_snapshot,
     merge_pending_over_snapshot,
     enqueue_rsvp,
@@ -21,23 +20,25 @@ from sheets import (
     VALID_STATUSES,
 )
 
+# ---------------------------------------------------------------------
+# App + timezone
+# ---------------------------------------------------------------------
 TZ = ZoneInfo("America/New_York")
-
 app = Flask(__name__)
 
-from werkzeug.routing import BaseConverter
-
+# ---------------------------------------------------------------------
+# Regex route converter (for root /<phone> URLs)
+# ---------------------------------------------------------------------
 class RegexConverter(BaseConverter):
     def __init__(self, map, *items):
         super().__init__(map)
         self.regex = items[0]
 
-app.url_map.converters['re'] = RegexConverter
+app.url_map.converters["re"] = RegexConverter
 
-# ------------------------------------------------------------
-# Cache refresh (READS) — keep a warm snapshot and reuse it
-# ------------------------------------------------------------
-
+# ---------------------------------------------------------------------
+# Snapshot cache (READS) — keep a warm snapshot and reuse it
+# ---------------------------------------------------------------------
 def refresh_snapshot(force: bool = False) -> dict:
     now = time.time()
     if force or ("last_refresh" not in shared_cache) or (now - shared_cache["last_refresh"] > CACHE_TTL):
@@ -51,10 +52,9 @@ def refresh_snapshot(force: bool = False) -> dict:
         "rsvps": shared_cache["rsvps"],
     }
 
-# ------------------------------------------------------------
+# ---------------------------------------------------------------------
 # Helpers
-# ------------------------------------------------------------
-
+# ---------------------------------------------------------------------
 def format_game_day_label(mmddyyyy: str) -> str:
     try:
         m, d, y = map(int, mmddyyyy.split("/"))
@@ -67,16 +67,16 @@ def format_game_day_label(mmddyyyy: str) -> str:
         return "Today"
     if delta == 1:
         return "Tomorrow"
-    return game_date.strftime("%A %b %-d") if hasattr(game_date, 'strftime') else game_date.strftime("%A %b %d")
+    try:
+        return game_date.strftime("%A %b %-d")
+    except Exception:
+        return game_date.strftime("%A %b %d")
 
 def _date_parts(mmddyyyy: str):
     try:
         m, d, y = map(int, mmddyyyy.split("/"))
         dt = datetime(y, m, d, tzinfo=TZ)
-        month_str = dt.strftime("%b").upper()
-        day_num = dt.strftime("%d").lstrip("0")  # no leading zero
-        day_label = dt.strftime("%A")
-        return month_str, day_num, day_label
+        return dt.strftime("%b").upper(), dt.strftime("%d").lstrip("0"), dt.strftime("%A")
     except Exception:
         return "", "", ""
 
@@ -84,31 +84,54 @@ def _digits(s) -> str:
     return "".join(ch for ch in str(s) if ch.isdigit())
 
 def _name_from_users(phone: str, users: list[dict]) -> str:
-    """Find a display name in Users by matching phone (ignores punctuation)."""
+    """
+    Find a display name in Users by matching phone.
+    Accepts headers: 'User Phone', 'Phone', or 'Phone Number'.
+    Accepts name from 'Name', or ('First'/'Last') fallbacks.
+    """
     want = _digits(phone)
     for u in users:
         uphone = _digits(u.get("User Phone") or u.get("Phone") or u.get("Phone Number") or "")
         if uphone and uphone == want:
-            # Prefer a single Name field
             name = (u.get("Name") or "").strip()
             if name:
                 return name
-            # Or First/Last variants
             first = (u.get("First") or u.get("First Name") or "").strip()
             last  = (u.get("Last")  or u.get("Last Name")  or "").strip()
             combo = f"{first} {last}".strip()
             if combo:
                 return combo
-            # Or other common fields
-            name = (u.get("Nickname") or u.get("Display Name") or "").strip()
-            if name:
-                return name
+            nick = (u.get("Nickname") or u.get("Display Name") or "").strip()
+            if nick:
+                return nick
     return ""
 
-# ------------------------------------------------------------
-# Routes
-# ------------------------------------------------------------
+def _gid_from_row(row: dict) -> str:
+    """Return a game id from a row with many possible header spellings."""
+    return str(
+        row.get("Game ID")
+        or row.get("GameID")
+        or row.get("Game Id")
+        or row.get("Game")
+        or row.get("ID")
+        or ""
+    )
 
+def _capacity_from_game(g: dict) -> str:
+    """Return capacity from the Games sheet (your column is 'Space')."""
+    return str(
+        g.get("Space")            # ← your actual header
+        or g.get("MaxSpace")
+        or g.get("Max Slots")
+        or g.get("Capacity")
+        or g.get("Max")
+        or g.get("Players")
+        or ""
+    )
+
+# ---------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------
 @app.get("/")
 def index():
     snap = refresh_snapshot()
@@ -124,11 +147,11 @@ def index():
 @app.get("/dashboard/<phone>")
 def dashboard(phone: str):
     snap = refresh_snapshot()
-    merged_rsvps = merge_pending_over_snapshot(snap["rsvps"], shared_cache.get("pending_rsvps", []))
-    my_rows = [r for r in merged_rsvps if str(r.get("User Phone")) == str(phone)]
+    merged = merge_pending_over_snapshot(snap["rsvps"], shared_cache.get("pending_rsvps", []))
+    my_rows = [r for r in merged if str(r.get("User Phone") or r.get("Phone")) == str(phone)]
     games_by_id = {str(g.get("Game ID")): g for g in snap["games"]}
     for r in my_rows:
-        gid = str(r.get("Game ID"))
+        gid = _gid_from_row(r)
         game = games_by_id.get(gid, {})
         r["Game Label"] = format_game_day_label(str(game.get("Date", "")))
     return {"phone": phone, "rsvps": my_rows}
@@ -147,14 +170,13 @@ def rsvp():
     with per_game_lock(game_id):
         enqueue_rsvp(phone=phone, game_id=game_id, status=desired_status)
 
-    # NEW: honor 'next' anchor if provided (and keep it on-site)
+    # Honor anchor 'next' if provided (and keep it on-site)
     next_url = request.form.get("next", "")
     if next_url.startswith("/"):
         return redirect(next_url)
 
     # Fallback: default redirect, anchored to the same card
     return redirect(url_for("games_page", phone=phone) + f"#game-{game_id}")
-
 
 @app.post("/admin/flush")
 def admin_flush():
@@ -169,13 +191,13 @@ def games_page():
     phone = (request.args.get("phone") or "").strip()
     snap = refresh_snapshot()
 
-    # Merge pending so the page reflects instant changes
+    # Merge pending over snapshot so the page reflects instant changes
     merged = merge_pending_over_snapshot(snap["rsvps"], shared_cache.get("pending_rsvps", []))
 
     # Per-game RSVP counts
     counts = defaultdict(lambda: {"In": 0, "Maybe": 0, "Out": 0, "Standby": 0})
     for r in merged:
-        gid = str(r.get("Game ID", ""))
+        gid = _gid_from_row(r)
         status = (r.get("Status") or "").title()
         if status in counts[gid]:
             counts[gid][status] += 1
@@ -184,8 +206,8 @@ def games_page():
     status_by_game = {}
     if phone:
         for r in merged:
-            if str(r.get("User Phone")) == phone:
-                status_by_game[str(r.get("Game ID"))] = (r.get("Status") or "").title()
+            if str(r.get("User Phone") or r.get("Phone")) == phone:
+                status_by_game[_gid_from_row(r)] = (r.get("Status") or "").title()
 
     # Build the games list with the exact keys your template expects
     games = []
@@ -197,19 +219,21 @@ def games_page():
         title = g.get("Title") or g.get("Game") or "Soccer"
         start = g.get("Start") or g.get("Time") or ""
         finish = g.get("Finish") or ""
-        max_space = g.get("MaxSpace") or g.get("Max") or g.get("Capacity") or ""
+        max_space = _capacity_from_game(g)
 
         # UserStatus: show "Waitlist" wording if they're Standby; include position if we can infer it
         user_status_raw = status_by_game.get(gid, "")
         user_status = user_status_raw
         if phone and user_status_raw == "Standby":
             standby_list = [
-                str(r.get("User Phone"))
+                str(r.get("User Phone") or r.get("Phone"))
                 for r in merged
-                if str(r.get("Game ID")) == gid and (r.get("Status") or "").title() == "Standby"
+                if _gid_from_row(r) == gid and (r.get("Status") or "").title() == "Standby"
             ]
+            pos = None
             try:
-                pos = standby_list.index(phone) + 1 if phone in standby_list else None
+                if phone in standby_list:
+                    pos = standby_list.index(phone) + 1
             except ValueError:
                 pos = None
             user_status = f"Waitlist #{pos}" if pos else "Waitlist"
@@ -230,66 +254,45 @@ def games_page():
             "UserStatus": user_status,
         })
 
-    # You use {{ name }} in the title; keep it if you supply a name elsewhere
+    # Compute display name (auto from Users if not provided)
     disp_name = (request.args.get("name") or "").strip()
     if not disp_name and phone:
-        disp_name = _name_from_users(phone, snap["users"]) or ""  # fallback to "" or phone
+        disp_name = _name_from_users(phone, snap["users"]) or ""
 
-   
     return render_template(
         "games.html",
         games=games,
         phone=phone,
-        name=disp_name,                      # <-- now filled from Users
+        name=disp_name,
         pending=len(shared_cache.get("pending_rsvps", [])),
-)
+    )
+
 # Accept /<phone> at the root (only phone-like strings), redirect to /games?phone=<phone>
 @app.get('/<re("[-+0-9()\\s]{3,20}"):phone>')
 def root_phone_redirect(phone: str):
     return redirect(url_for("games_page", phone=phone), code=302)
 
-# (Optional) keep supporting /games/<phone> but redirect to the same canonical form
+# Keep supporting /games/<phone> and /games/ (redirect to canonical form)
 @app.get("/games/<phone>")
 def games_page_path(phone: str):
     return redirect(url_for("games_page", phone=phone), code=302)
 
-# (Optional) handle a trailing slash on /games/
 @app.get("/games/")
 def games_page_trailing():
     return redirect(url_for("games_page", **request.args), code=302)
 
-# ------------------------------------------------------------
+# ---------------------------------------------------------------------
 # Adaptive Background flusher — single leader only
-# ------------------------------------------------------------
-
+# ---------------------------------------------------------------------
 _scheduler_started = False
 _scheduler_lock = threading.Lock()
-###REMOVE
-@app.get("/__routes")
-def __routes():
-    return {"routes": [
-        {"rule": r.rule, "methods": sorted(m for m in r.methods if m not in {"HEAD","OPTIONS"})}
-        for r in app.url_map.iter_rules()
-    ]}
-
-@app.get("/__ls")
-def __ls():
-    import pathlib
-    tdir = pathlib.Path("templates")
-    sdir = pathlib.Path("static")
-    return {
-        "templates_dir_exists": tdir.exists(),
-        "templates": sorted([p.as_posix() for p in tdir.rglob("*")]) if tdir.exists() else [],
-        "static_dir_exists": sdir.exists(),
-        "static": sorted([p.as_posix() for p in sdir.rglob("*")]) if sdir.exists() else [],
-    }
-###REMOVE
 
 def _start_scheduler_once():
     global _scheduler_started
     with _scheduler_lock:
         if _scheduler_started:
             return
+        # Start only once (avoid the Flask reloader double-start)
         if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
             if os.environ.get("SCHEDULER_LEADER", "1") == "1":
                 try:
