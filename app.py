@@ -26,9 +26,10 @@ from sheets import (
 TZ = ZoneInfo("America/New_York")
 app = Flask(__name__)
 
-@app.before_first_request
-def _kick_scheduler():
+try:
     _start_scheduler_once()
+except Exception as e:
+    print("⚠️ Scheduler init error (ignored during import):", e)
 
 # ---------------------------------------------------------------------
 # Regex route converter (for root /<phone> URLs)
@@ -137,6 +138,12 @@ def _capacity_from_game(g: dict) -> str:
 # ---------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------
+@app.get("/__queue")
+def __queue():
+    return {
+        "pending": len(shared_cache.get("pending_rsvps", []))
+    }
+
 @app.get("/")
 def index():
     snap = refresh_snapshot()
