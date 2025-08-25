@@ -1,29 +1,14 @@
 /* ===============================
    Dynamic header spacing
-   - If you have a sticky/fixed header, set its height here.
-   - If you DON'T have a sticky header, set both to 0px.
    =============================== */
-   :root { --header-h: 80px; }             /* mobile default */
+   :root { --header-h: 80px; }         /* mobile */
    @media (min-width: 768px) {
-     :root { --header-h: 96px; }           /* desktop default */
+     :root { --header-h: 96px; }       /* desktop */
    }
-   
-   /* Global offset for all #hash jumps */
    html { scroll-padding-top: var(--header-h); }
    
-   /* Cards also respect the offset when targeted */
-   .event-card {
-     scroll-margin-top: var(--header-h);
-     display: flex;
-     background-color: #262626;
-     border-radius: 8px;
-     margin-bottom: 1rem;
-     overflow: hidden; /* keep contents inside rounded corners */
-     position: relative; /* for overlays inside */
-   }
-   
    /* ===============================
-      Page framing
+      Base page
       =============================== */
    body {
      margin: 0;
@@ -39,8 +24,22 @@
    }
    
    /* ===============================
-      Date box on the left
+      Card layout
+      - Center each card, cap width
       =============================== */
+   .event-card {
+     scroll-margin-top: var(--header-h);
+     position: relative;
+     display: flex;
+     background-color: #262626;
+     border-radius: 8px;
+     margin: 0 auto 1rem;      /* center the card */
+     max-width: 980px;         /* cap width */
+     overflow: hidden;         /* keep rounded corners clean */
+     box-shadow: 0 6px 18px rgba(0,0,0,.25);
+   }
+   
+   /* Left date column */
    .event-date-box {
      width: 96px;
      min-width: 96px;
@@ -50,75 +49,43 @@
      border-right: 1px solid #333;
    }
    
-   .month-text {
-     font-size: .9rem;
-     letter-spacing: .1rem;
-     color: #aaa;
-   }
+   .month-text { font-size: .9rem; letter-spacing: .1rem; color: #aaa; }
+   .day-num    { font-size: 2rem; font-weight: 800; line-height: 1.1; margin: .25rem 0; }
+   .event-location { color: #bbb; font-size: .85rem; }
    
-   .day-num {
-     font-size: 2rem;
-     font-weight: 800;
-     line-height: 1.1;
-     margin: .25rem 0;
-   }
-   
-   .event-location {
-     color: #bbb;
-     font-size: .85rem;
-   }
-   
-   /* ===============================
-      Event details
-      =============================== */
-   .event-details {
-     flex: 1;
-     padding: 1rem 1.25rem;
-   }
-   
-   .event-title {
-     font-size: 1.25rem;
-     font-weight: 700;
-     margin-bottom: .25rem;
-   }
-   
-   .event-subline {
-     color: #bbb;
-     font-size: .95rem;
-     margin-bottom: .75rem;
-   }
+   /* Right content */
+   .event-details { flex: 1; padding: 1rem 1.25rem; }
+   .event-title   { font-size: 1.25rem; font-weight: 700; margin-bottom: .25rem; }
+   .event-subline { color: #bbb; font-size: .95rem; margin-bottom: .75rem; }
    
    /* ===============================
       RSVP buttons
+      - Neutral by default (gray)
+      - Only *-selected are colored
       =============================== */
    .event-rsvp { margin-bottom: .75rem; }
-   
-   .rsvp-buttons {
-     display: inline-flex;
-     gap: .5rem;
-     align-items: center;
-   }
+   .rsvp-buttons { display: inline-flex; gap: .5rem; align-items: center; }
    
    .rsvp-btn {
      border: 0;
      border-radius: 6px;
      padding: .4rem .7rem;
      font-weight: 600;
+     background: #444;           /* neutral default */
      color: #eaeaea;
-     background: #444;
      cursor: pointer;
    }
-   
    .rsvp-btn:hover { filter: brightness(1.08); }
    
-   .rsvp-in                { background: #285c2f; }
-   .rsvp-in-selected       { background: #2fa14b; color: #0b1b0d; }
+   /* Keep non-selected variants neutral (important to override past rules) */
+   .rsvp-in,
+   .rsvp-maybe,
+   .rsvp-out { background: #444 !important; color: #eaeaea !important; }
    
-   .rsvp-maybe             { background: #6a5d26; }
-   .rsvp-maybe-selected    { background: #bfa63a; color: #1a1600; }
-   
-   .rsvp-out               { background: #5a3131; }
-   .rsvp-out-selected      { background: #cc5b5b; color: #1f0c0c; }
+   /* Selected = colored */
+   .rsvp-in-selected       { background: #2fa14b !important; color: #0b1b0d !important; }
+   .rsvp-maybe-selected    { background: #bfa63a !important; color: #1a1600 !important; }
+   .rsvp-out-selected      { background: #cc5b5b !important; color: #1f0c0c !important; }
    
    /* ===============================
       Standby / waitlist overlay
@@ -136,7 +103,6 @@
      border-radius: 6px;
      z-index: 1;
    }
-   
    .standby-overlay span {
      color: #ff5555;
      font-size: 1.05rem;
@@ -155,14 +121,12 @@
       Meta / counts
       =============================== */
    .event-meta { color: #cfcfcf; }
-   
    .rsvp-rollup {
      display: flex;
      gap: 1.25rem;
      align-items: center;
      font-size: .95rem;
    }
-   
    .icon-label { margin-right: .35rem; }
    .icon-label-check  { color: #7cd67c; }
    .icon-label-maybe  { color: #e6d36b; }
