@@ -81,29 +81,30 @@ def _date_parts(mmddyyyy: str):
         return "", "", ""
 
 def _digits(s) -> str:
-    return "".join(ch for ch in str(s) if ch.isdigit())
+    return "".join(ch for ch in str(s or "") if ch.isdigit())
 
 def _name_from_users(phone: str, users: List[Dict]) -> str:
-    """
-    Find a display name in Users by matching phone.
-    Accepts headers: 'User Phone', 'Phone', or 'Phone Number'.
-    Accepts name from 'Name', or ('First'/'Last') fallbacks.
-    """
+    """Find a display name in Users by matching phone; ignore punctuation and optional +1."""
     want = _digits(phone)
+    want_last10 = want[-10:] if len(want) >= 10 else want
+
     for u in users:
-        uphone =  u.get("Phone") 
-        if uphone and uphone == want:
+        uphone_raw = u.get("User Phone") or u.get("Phone") or u.get("Phone Number") or ""
+        up = _digits(uphone_raw)
+        up_last10 = up[-10:] if len(up) >= 10 else up
+
+        if up and (up == want or up_last10 == want_last10):
+            # Prefer single Name, then First/Last, then Nickname/Display Name
             name = (u.get("Name") or "").strip()
             if name:
                 return name
             first = (u.get("First") or u.get("First Name") or "").strip()
             last  = (u.get("Last")  or u.get("Last Name")  or "").strip()
-            combo = f"{first} {last}".strip()
-            if combo:
-                return combo
-            nick = (u.get("Nickname") or u.get("Display Name") or "").strip()
-            if nick:
-                return nick
+            if first or last:
+                return f"{first} {last}".strip()
+            name = (u.get("Nickname") or u.get("Display Name") or "").strip()
+            if name:
+                return name
     return ""
 
 def _gid_from_row(row: dict) -> str:
@@ -257,7 +258,7 @@ def games_page():
     # Compute display name (auto from Users if not provided)
     disp_name = (request.args.get("name") or "").strip()
     if not disp_name and phone:
-        disp_name = _name_from_users(phone, snap["users"]) or ""
+        disp_name = _name_from_users(phone, snap["users"]) or phone
 
     return render_template(
         "games.html",
