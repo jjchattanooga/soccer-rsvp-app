@@ -145,4 +145,6 @@
      text-align: center;
      margin: 3rem 0;
    }
-   
+   :root { --header-h: 72px; }   /* adjust to your header height */
+html { scroll-behavior: auto; } /* no smooth scroll during anchor jump */
+.event-card { scroll-margin-top: var(--header-h); }

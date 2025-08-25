@@ -98,5 +98,19 @@
   {% else %}
     <p class="no-games">No upcoming games.</p>
   {% endfor %}
+<script>
+  // Avoid double scroll (restore + hash jump) flicker
+  if ('scrollRestoration' in history) {
+    history.scrollRestoration = 'manual';
+  }
+  // After reload, if there is a hash, align immediately to the card
+  window.addEventListener('DOMContentLoaded', function () {
+    if (location.hash) {
+      const el = document.querySelector(location.hash);
+      if (el) el.scrollIntoView({ block: 'start' });
+    }
+  });
+</script>
+
 </body>
 </html>
