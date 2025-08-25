@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from random import randint
 from collections import defaultdict
-
+from typing import List, Dict
 from flask import Flask, request, redirect, render_template, url_for
 from werkzeug.routing import BaseConverter
 
@@ -83,7 +83,7 @@ def _date_parts(mmddyyyy: str):
 def _digits(s) -> str:
     return "".join(ch for ch in str(s) if ch.isdigit())
 
-def _name_from_users(phone: str, users: list[dict]) -> str:
+def _name_from_users(phone: str, users: List[Dict]) -> str:
     """
     Find a display name in Users by matching phone.
     Accepts headers: 'User Phone', 'Phone', or 'Phone Number'.
