@@ -26,6 +26,10 @@ from sheets import (
 TZ = ZoneInfo("America/New_York")
 app = Flask(__name__)
 
+@app.before_first_request
+def _kick_scheduler():
+    _start_scheduler_once()
+
 # ---------------------------------------------------------------------
 # Regex route converter (for root /<phone> URLs)
 # ---------------------------------------------------------------------
