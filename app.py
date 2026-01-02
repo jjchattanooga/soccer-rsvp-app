@@ -42,6 +42,10 @@ def refresh_snapshot(force: bool = False) -> dict:
         print("🔄 Refreshing Sheets snapshot…")
         shared_cache.update(get_all_sheets_snapshot())
         shared_cache["last_refresh"] = now
+
+        # Build phone→name index for O(1) lookups
+        shared_cache["phone_index"] = _build_phone_index(shared_cache["users"])
+        print(f"📞 Built phone index with {len(shared_cache['phone_index'])} entries")
     return {
         "users": shared_cache["users"],
         "memberships": shared_cache["memberships"],
@@ -176,8 +180,52 @@ def _digits(s) -> str:
     return "".join(ch for ch in str(s or "") if ch.isdigit())
 
 
+def _build_phone_index(users: List[Dict]) -> Dict[str, str]:
+    """Build a phone→name index for O(1) lookups. Returns dict keyed by last 10 digits."""
+    index = {}
+    for u in users:
+        uphone_raw = u.get("User Phone") or u.get("Phone") or u.get("Phone Number") or ""
+        up = _digits(uphone_raw)
+        up_last10 = up[-10:] if len(up) >= 10 else up
+
+        if not up:
+            continue
+
+        # Extract display name
+        name = (u.get("Name") or "").strip()
+        if not name:
+            first = (u.get("First") or u.get("First Name") or "").strip()
+            last = (u.get("Last") or u.get("Last Name") or "").strip()
+            if first or last:
+                name = f"{first} {last}".strip()
+        if not name:
+            name = (u.get("Nickname") or u.get("Display Name") or "").strip()
+
+        if name:
+            # Store both full number and last 10 for matching flexibility
+            if up:
+                index[up] = name
+            if up_last10:
+                index[up_last10] = name
+
+    return index
+
+
 def _name_from_users(phone: str, users: List[Dict]) -> str:
-    """Find a display name in Users by matching phone; ignore punctuation and optional +1."""
+    """Find a display name by phone using cached index (O(1) lookup)."""
+    # Try to use cached phone index first
+    phone_index = shared_cache.get("phone_index", {})
+    if phone_index:
+        want = _digits(phone)
+        want_last10 = want[-10:] if len(want) >= 10 else want
+
+        # Try full number first, then last 10
+        if want and want in phone_index:
+            return phone_index[want]
+        if want_last10 and want_last10 in phone_index:
+            return phone_index[want_last10]
+
+    # Fallback to linear search if index not available (shouldn't happen in practice)
     want = _digits(phone)
     want_last10 = want[-10:] if len(want) >= 10 else want
 
